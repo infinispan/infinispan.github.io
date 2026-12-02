@@ -1,0 +1,177 @@
+---
+layout: blog
+title: "Infinispan meets Mastra: vector search for TypeScript AI agents"
+permalink: /blog/:year/:month/:day/infinispan-mastra-integration
+date: '2026-12-01T00:00:00.000-00:00'
+author: karesti
+tags: [ "infinispan", "ai", "mastra", "typescript", "vector", "rag", "release" ]
+---
+
+= Infinispan meets Mastra: vector search for TypeScript AI agents
+
+I am excited to announce https://www.npmjs.com/package/infinispan-mastra[infinispan-mastra],
+a new integration that brings Infinispan vector search to the
+https://mastra.ai[Mastra] TypeScript AI framework.
+
+If you are building AI agents, RAG pipelines, or semantic search in TypeScript,
+you can now use Infinispan as your vector store with just a few lines of code.
+
+== What is Mastra?
+
+Mastra is a TypeScript framework for building agentic AI applications.
+It provides agents, tools, workflows, memory, and RAG capabilities out of the box.
+Mastra has integrations with 30+ vector stores and databases, and Infinispan is now one of them.
+
+== The integration
+
+The https://github.com/infinispan/mastra-infinispan[infinispan-mastra] package implements
+the `MastraVector` interface, which means it plugs directly into the Mastra ecosystem.
+Under the hood, it uses the https://www.npmjs.com/package/infinispan[Hot Rod JS client]
+to communicate with Infinispan, and Ickle queries with the `<->` operator for kNN vector search.
+
+The integration handles everything automatically: protobuf schema registration,
+indexed cache creation, and vector queries. You just configure the connection
+and start storing and searching embeddings.
+
+=== Quick start
+
+Install the package:
+
+[source,bash]
+----
+npm install infinispan-mastra
+----
+
+Create a vector store and start searching:
+
+[source,typescript]
+----
+import { InfinispanVector } from 'infinispan-mastra';
+
+const store = new InfinispanVector({
+  id: 'my-store',
+  host: 'localhost',
+  port: 11222,
+  username: 'admin',
+  password: 'password',
+});
+
+// Create an index with 1536-dimensional cosine similarity
+await store.createIndex({
+  indexName: 'documents',
+  dimension: 1536,
+  metric: 'cosine',
+});
+
+// Store embeddings
+await store.upsert({
+  indexName: 'documents',
+  vectors: [embedding],
+  metadata: [{ title: 'My document', source: 'doc.pdf' }],
+});
+
+// Search
+const results = await store.query({
+  indexName: 'documents',
+  queryVector: queryEmbedding,
+  topK: 5,
+});
+----
+
+=== Building a RAG agent
+
+Where this gets really interesting is when you combine it with Mastra's agent framework.
+Using `createVectorQueryTool`, you can give an AI agent the ability to search your Infinispan
+data and answer questions based on what it finds:
+
+[source,typescript]
+----
+import { Agent } from '@mastra/core/agent';
+import { InfinispanVector } from 'infinispan-mastra';
+import { createVectorQueryTool } from '@mastra/rag';
+import { ModelRouterEmbeddingModel } from '@mastra/core/llm';
+import { Memory } from '@mastra/memory';
+
+const vectorQueryTool = createVectorQueryTool({
+  vectorStore: new InfinispanVector({
+    id: 'infinispan-vector',
+    host: 'localhost',
+    port: 11222,
+    username: 'admin',
+    password: 'password',
+  }),
+  indexName: 'my-index',
+  model: new ModelRouterEmbeddingModel('openai/text-embedding-3-small'),
+});
+
+const agent = new Agent({
+  id: 'my-agent',
+  name: 'Knowledge Agent',
+  instructions: 'Answer questions based on the provided context.',
+  model: 'openai/gpt-5-nano',
+  tools: { vectorQueryTool },
+  memory: new Memory(),
+});
+----
+
+The agent converts the user's question into an embedding, searches Infinispan for relevant
+documents, and generates an answer grounded in the retrieved context. Because the RAG
+architecture provides the relevant context, you can use a smaller and cheaper LLM
+for the final answer.
+
+== A complete example
+
+We built a demo inspired by the
+https://www.elastic.co/search-labs/blog/build-rag-agent-mastra-elasticsearch[Elasticsearch Mastra example],
+where a RAG agent answers questions about a corpus of 500 sci-fi movies stored in Infinispan.
+
+The example is available in the
+https://github.com/infinispan/infinispan-simple-tutorials/tree/main/infinispan-ai/mastra[Infinispan Simple Tutorials]
+repository. It includes:
+
+* A dataset of 500 sci-fi movies
+* An ingestion script that chunks, embeds, and stores the movies in Infinispan
+* A Mastra agent that searches the index and answers questions
+* Mastra Studio integration for interactive testing
+
+To run it:
+
+[source,bash]
+----
+cd infinispan-ai/mastra
+docker compose up -d
+cp .env.example .env  # add your OPENAI_API_KEY
+npm install
+npm run ingest         # load 500 movies into Infinispan
+npm run dev            # start Mastra Studio at localhost:4111
+----
+
+Then open the Infinispan Agent in Studio and ask questions like
+"Find 5 movies about UFOs" or "Recommend movies similar to Back to the Future".
+
+== Why Infinispan for your AI stack?
+
+If you are already running Infinispan for caching, session storage, or as a data grid,
+this integration lets you reuse the same infrastructure for AI workloads.
+No need to add another database to your stack.
+
+Infinispan provides:
+
+* *kNN vector search* with cosine, L2, and inner product similarity
+* *Hybrid queries* combining vector search with metadata filtering via Ickle
+* *Distributed indexing* that scales across cluster nodes
+* *Multiple protocols* - Hot Rod, REST, and RESP (Redis-compatible) all access the same data
+
+== Links
+
+* https://www.npmjs.com/package/infinispan-mastra[infinispan-mastra on npm]
+* https://github.com/infinispan/mastra-infinispan[Source code on GitHub]
+* https://github.com/infinispan/infinispan-simple-tutorials/tree/main/infinispan-ai/mastra[Tutorial with RAG agent example]
+* https://infinispan.org/docs/mastra/stable/index.html[Documentation]
+* https://mastra.ai[Mastra framework]
+
+This is our first TypeScript AI framework integration, and we are looking forward to hearing
+your feedback. Join the conversation on https://infinispan.zulipchat.com/[Zulip]
+or https://github.com/infinispan/mastra-infinispan/issues[GitHub Issues].
+
+Happy coding!
