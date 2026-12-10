@@ -1,0 +1,114 @@
+---
+layout: blog
+title: "A Hot Rod client for Rust, and Infinispan for PHP"
+permalink: /blog/:year/:month/:day/hotrod-rust-and-php
+date: '2026-12-11T00:00:00.000-03:00'
+author: mpaiva
+tags: [ "infinispan", "hotrod", "rust", "php", "client", "community" ]
+---
+
+= A Hot Rod client for Rust, and Infinispan for PHP
+
+https://github.com/marciopaiva/infinispan-hotrod-rs[`hotrod-protocol`] is a community Hot Rod client written in pure Rust.
+It talks Hot Rod 4.1 directly, with no C library and no JVM underneath, and CI tests it against real Infinispan servers.
+On top of it sits an `infinispan` PHP extension, which gives PHP applications, and Laravel and Symfony in particular, a native Infinispan client.
+
+This post shows what both can do today and how to try them.
+
+== The Rust client
+
+The client covers nearly all of the Java client's feature set:
+
+* the core cache API, with expiration, versioned operations and bulk operations;
+* cluster-aware routing: the client tracks the topology and sends each request to the node that owns the key;
+* authentication with SCRAM, DIGEST, PLAIN and OAUTHBEARER, and TLS through `rustls`;
+* client listeners, near caching, transactions, distributed counters and multimap caches;
+* remote query with Ickle, remote task execution and remote administration;
+* multi-cluster failover.
+
+It is async on Tokio, and it is on https://crates.io/crates/hotrod-protocol[crates.io]:
+
+[source,toml]
+----
+[dependencies]
+hotrod-protocol = "0.9"
+tokio = { version = "1", features = ["full"] }
+----
+
+Against a cluster, `HotRodClient` discovers the other nodes from the seeds you give it:
+
+[source,rust]
+----
+use hotrod_protocol::{Expiration, HotRodClient};
+
+let client = HotRodClient::builder()
+    .servers(["cache-1.example.com:11222", "cache-2.example.com:11222"])
+    .scram("user", "password")
+    .connect()
+    .await?;
+let cache = client.cache("distributed");
+
+cache
+    .put(b"key", b"value", Expiration::Default, Expiration::Default)
+    .await?;
+let value = cache.get(b"key").await?;
+----
+
+CI runs the live tests against Infinispan 15.1 in four set-ups: a single node, a cluster, TLS and two clusters.
+The supported servers are Infinispan 15.0 and newer.
+
+== The PHP extension
+
+PHP has had no maintained Hot Rod client, so PHP applications that want Infinispan usually reach it over REST.
+The `infinispan` extension wraps the Rust client with https://github.com/davidcole1340/ext-php-rs[`ext-php-rs`] and keeps connections open across requests, so a PHP-FPM worker does not pay for a new connection and authentication on every request.
+
+It installs with https://github.com/php/pie[PIE], from prebuilt binaries for PHP 8.2 to 8.5 on Linux (x86_64 and arm64, glibc 2.28 or newer, or musl) and macOS, thread-safe or not, so it works with PHP-FPM and with FrankenPHP:
+
+[source,shell]
+----
+pie install marciopaiva/infinispan-php
+----
+
+[source,php]
+----
+$client = new Infinispan\Client([
+    'servers' => ['cache-1.example.com:11222', 'cache-2.example.com:11222'],
+    'username' => 'app',
+    'password' => 'secret',
+]);
+$cache = $client->cache('sessions');
+
+$cache->put('user:42', serialize($user), 300); // TTL in seconds
+$user = unserialize($cache->get('user:42') ?? 'N;');
+----
+
+=== Laravel, Symfony and PSR
+
+Most PHP applications use a framework's cache rather than a client, so there are Composer packages for the common ones:
+
+* https://github.com/marciopaiva/infinispan-laravel[`marciopaiva/infinispan-laravel`]: a Laravel cache store, atomic locks and a session driver;
+* https://github.com/marciopaiva/infinispan-symfony[`marciopaiva/infinispan-symfony`]: a Symfony cache adapter, session handler and lock store, with a bundle;
+* https://github.com/marciopaiva/infinispan-psr[`marciopaiva/infinispan-psr`]: PSR-16 and PSR-6 caches and a session handler, for any other framework.
+
+In Laravel, after `composer require marciopaiva/infinispan-laravel`, two lines in `.env` move the cache and the sessions to Infinispan:
+
+[source,shell]
+----
+CACHE_STORE=infinispan
+SESSION_DRIVER=infinispan
+INFINISPAN_SERVERS=127.0.0.1:11222
+----
+
+There is also a cache and session driver for https://github.com/marciopaiva/laravel-rust-infinispan[Laravel for Rust], which uses `hotrod-protocol` directly.
+
+== What is missing
+
+Both are pre-1.0, and the READMEs list what is not there yet.
+The Rust client has no GSSAPI authentication and no trace-context propagation to the server.
+The PHP extension leaves out server-side listener filters and converters, and has no Windows binaries.
+Request flags, a Protobuf marshaller for interoperability with the other clients, `hotrod://` URIs and AsciiDoc documentation are open issues.
+
+== Try it
+
+Questions and ideas are welcome in the project's https://github.com/marciopaiva/infinispan-hotrod-rs/discussions[Discussions], and bug reports in its https://github.com/marciopaiva/infinispan-hotrod-rs/issues[issues].
+Thanks to Tristan Tarrant and the Infinispan team for the review and the welcome.
