@@ -266,7 +266,8 @@ else
   # Fetch community project docs (Spring AI, LangChain)
   community_docs = {
     "spring-ai" => { "output" => "spring-ai", "attr" => 'spring_ai_ispn="Spring AI Infinispan"' },
-    "langchain" => { "output" => "langchain", "attr" => 'langchain_ispn="LangChain Infinispan"' }
+    "langchain" => { "output" => "langchain", "attr" => 'langchain_ispn="LangChain Infinispan"' },
+    "mastra" => { "output" => "mastra", "attr" => 'mastra_ispn="Mastra Infinispan"' }
   }
   community_docs.each do |name, cfg|
     project = projects["projects"][name]
