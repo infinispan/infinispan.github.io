@@ -72,6 +72,6 @@ visibility, operational dashboards, and fraud pattern detection.
 
 ### Learn more
 
-* [Querying documentation](https://infinispan.org/docs/stable/titles/querying/querying.html)
+* [Querying documentation](https://infinispan.org/docs/stable/titles/query/query.html)
 * [Event-driven architecture](/use-cases/event-driven-architecture.html)
 * [Boost application performance](/use-cases/boost-application-performance.html)
