@@ -15,6 +15,28 @@ On top of it sits an `infinispan` PHP extension, which gives PHP applications, a
 
 This post shows what both can do today and how to try them.
 
+== Start a server
+
+The examples below run against one local server.
+Start one with Docker or Podman:
+
+[source,bash]
+----
+docker run --name infinispan -p 11222:11222 \
+  -e USER="admin" -e PASS="password" \
+  infinispan/server:16.3
+----
+
+Then create a cache for the examples to use:
+
+[source,bash]
+----
+curl --digest -u admin:password -X POST \
+  -H "Content-Type: application/json" \
+  -d '{"distributed-cache":{"mode":"SYNC"}}' \
+  http://127.0.0.1:11222/rest/v2/caches/demo
+----
+
 == The Rust client
 
 The client covers nearly all of the Java client's feature set:
@@ -35,24 +57,31 @@ hotrod-protocol = "0.9"
 tokio = { version = "1", features = ["full"] }
 ----
 
-Against a cluster, `HotRodClient` discovers the other nodes from the seeds you give it:
+A first put and get:
 
 [source,rust]
 ----
 use hotrod_protocol::{Expiration, HotRodClient};
 
-let client = HotRodClient::builder()
-    .servers(["cache-1.example.com:11222", "cache-2.example.com:11222"])
-    .scram("user", "password")
-    .connect()
-    .await?;
-let cache = client.cache("distributed");
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let client = HotRodClient::builder()
+        .servers(["127.0.0.1:11222"])
+        .scram("admin", "password")
+        .connect()
+        .await?;
+    let cache = client.cache("demo");
 
-cache
-    .put(b"key", b"value", Expiration::Default, Expiration::Default)
-    .await?;
-let value = cache.get(b"key").await?;
+    cache
+        .put(b"hello", b"world", Expiration::Default, Expiration::Default)
+        .await?;
+    let value = cache.get(b"hello").await?;
+    println!("{:?}", value.map(|v| String::from_utf8_lossy(&v).into_owned()));
+    Ok(())
+}
 ----
+
+Against a cluster, give `servers` a few nodes: the client discovers the rest from the topology.
 
 CI runs the live tests against Infinispan 15.1 in four set-ups: a single node, a cluster, TLS and two clusters.
 The supported servers are Infinispan 15.0 and newer.
@@ -72,14 +101,15 @@ pie install marciopaiva/infinispan-php
 [source,php]
 ----
 $client = new Infinispan\Client([
-    'servers' => ['cache-1.example.com:11222', 'cache-2.example.com:11222'],
-    'username' => 'app',
-    'password' => 'secret',
+    'servers' => '127.0.0.1:11222',
+    'username' => 'admin',
+    'password' => 'password',
 ]);
-$cache = $client->cache('sessions');
+$cache = $client->cache('demo');
 
-$cache->put('user:42', serialize($user), 300); // TTL in seconds
-$user = unserialize($cache->get('user:42') ?? 'N;');
+$cache->put('greeting', 'Hello from PHP', 300); // TTL in seconds
+echo $cache->get('greeting'), "\n"; // Hello from PHP
+echo $cache->get('hello'), "\n";    // world, written by the Rust example
 ----
 
 === Laravel, Symfony and PSR
@@ -90,13 +120,22 @@ Most PHP applications use a framework's cache rather than a client, so there are
 * https://github.com/marciopaiva/infinispan-symfony[`marciopaiva/infinispan-symfony`]: a Symfony cache adapter, session handler and lock store, with a bundle;
 * https://github.com/marciopaiva/infinispan-psr[`marciopaiva/infinispan-psr`]: PSR-16 and PSR-6 caches and a session handler, for any other framework.
 
-In Laravel, after `composer require marciopaiva/infinispan-laravel`, two lines in `.env` move the cache and the sessions to Infinispan:
+In Laravel, after `composer require marciopaiva/infinispan-laravel`, a few lines in `.env` move the cache and the sessions to Infinispan:
 
 [source,bash]
 ----
 CACHE_STORE=infinispan
 SESSION_DRIVER=infinispan
 INFINISPAN_SERVERS=127.0.0.1:11222
+INFINISPAN_USERNAME=admin
+INFINISPAN_PASSWORD=password
+----
+
+An Artisan command creates the caches the store, the locks and the sessions use:
+
+[source,bash]
+----
+php artisan infinispan:caches
 ----
 
 There is also a cache and session driver for https://github.com/marciopaiva/laravel-rust-infinispan[Laravel for Rust], which uses `hotrod-protocol` directly.
