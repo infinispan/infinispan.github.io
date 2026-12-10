@@ -1,6 +1,6 @@
 ---
 layout: author-archive
-title: "Posts by Marcio Paiva Barbosa"
+title: "Posts by Marcio Paiva"
 author_key: mpaiva
 permalink: /blog/author/mpaiva/
 ---
