@@ -2,7 +2,7 @@
 layout: blog
 title: "A Hot Rod client for Rust, and Infinispan for PHP"
 permalink: /blog/:year/:month/:day/infinispan-rust-and-php-clients
-date: '2026-12-11T00:00:00.000-00:00'
+date: '2026-12-14T00:00:00.000-00:00'
 author: mpaiva
 tags: [ "infinispan", "hotrod", "rust", "php", "client", "community" ]
 ---
@@ -13,7 +13,8 @@ https://github.com/marciopaiva/infinispan-hotrod-rs[`hotrod-protocol`] is a comm
 It talks Hot Rod 4.1 directly, with no C library and no JVM underneath, and CI tests it against real Infinispan servers.
 On top of it sits an `infinispan` PHP extension, which gives PHP applications, and Laravel and Symfony in particular, a native Infinispan client.
 
-This post shows what both can do today and how to try them.
+Both cover every row of the feature comparison on the link:/hotrod-clients/[Hot Rod clients] page, and both store data the way the Java client does, so a Rust service, a PHP application and a Java application can share the same caches.
+This post shows what they can do today and how to try them.
 
 == Start a server
 
@@ -45,15 +46,16 @@ The client covers nearly all of the Java client's feature set:
 * cluster-aware routing: the client tracks the topology and sends each request to the node that owns the key;
 * authentication with SCRAM, DIGEST, PLAIN and OAUTHBEARER, and TLS through `rustls`;
 * client listeners, near caching, transactions, distributed counters and multimap caches;
-* remote query with Ickle, remote task execution and remote administration;
-* multi-cluster failover.
+* remote query and continuous query with Ickle, remote task execution and remote administration;
+* ProtoStream: keys and values stored the way the Java client stores them, so each side reads and queries what the other wrote;
+* request flags, configuration from a `hotrod://` URI, and multi-cluster failover.
 
 It is async on Tokio, and it is on https://crates.io/crates/hotrod-protocol[crates.io]:
 
 [source,toml]
 ----
 [dependencies]
-hotrod-protocol = "0.9"
+hotrod-protocol = "0.13"
 tokio = { version = "1", features = ["full"] }
 ----
 
@@ -83,13 +85,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Against a cluster, give `servers` a few nodes: the client discovers the rest from the topology.
 
-CI runs the live tests against Infinispan 15.1 in four set-ups: a single node, a cluster, TLS and two clusters.
-The supported servers are Infinispan 15.0 and newer.
+CI runs the live tests in four set-ups (a single node, a cluster, TLS and two clusters) and against every server series from 15.0 to 16.3.
+A separate job checks against the Java client, on the oldest and the newest of those servers, that each side reads, writes and queries what the other wrote.
 
 == The PHP extension
 
 PHP has had no maintained Hot Rod client, so PHP applications that want Infinispan usually reach it over REST.
 The `infinispan` extension wraps the Rust client with https://github.com/davidcole1340/ext-php-rs[`ext-php-rs`] and keeps connections open across requests, so a PHP-FPM worker does not pay for a new connection and authentication on every request.
+It brings most of the Rust client to PHP: queries and continuous queries, listeners, near caching, counters, transactions and ProtoStream.
 
 It installs with https://github.com/php/pie[PIE], from prebuilt binaries for PHP 8.2 to 8.5 on Linux (x86_64 and arm64, glibc 2.28 or newer, or musl) and macOS, thread-safe or not, so it works with PHP-FPM and with FrankenPHP:
 
@@ -110,6 +113,32 @@ $cache = $client->cache('demo');
 $cache->put('greeting', 'Hello from PHP', 300); // TTL in seconds
 echo $cache->get('greeting'), "\n"; // Hello from PHP
 echo $cache->get('hello'), "\n";    // world, written by the Rust example
+----
+
+With ProtoStream, PHP works with the same Protobuf entities as a Java application.
+Here a long-running worker follows the products under 10 with a continuous query, where `Product` is the class `protoc` generates from the schema the Java side uses:
+
+[source,php]
+----
+use Infinispan\ProtoStream;
+
+$products = $client->cache('products'); // encoded as application/x-protostream
+$changes = $products->continuousQuery(
+    'FROM shop.Product WHERE price < :max',
+    ['max' => 10],
+    existing: true,
+);
+
+while (($change = $changes->next(timeout: 1.0)) !== null) {
+    $key = ProtoStream::unwrap($change['key'])['value'];
+    if ($change['type'] === 'leaving') {
+        echo $key, " left\n";
+    } else {
+        $product = new Product();
+        $product->mergeFromString($change['value']);
+        echo $key, ' ', $change['type'], ': ', $product->getName(), "\n";
+    }
+}
 ----
 
 === Laravel, Symfony and PSR
@@ -140,12 +169,21 @@ php artisan infinispan:caches
 
 There is also a cache and session driver for https://github.com/marciopaiva/laravel-rust-infinispan[Laravel for Rust], which uses `hotrod-protocol` directly.
 
+== Documentation
+
+Each client has a user guide written in AsciiDoc and laid out like the guides of the official clients, from starting a server to queries, listeners, transactions and ProtoStream.
+CI runs every example in both guides against a real server.
+
+* https://marciopaiva.github.io/infinispan-hotrod-rs/[Rust client guide], and the API reference on https://docs.rs/hotrod-protocol[docs.rs];
+* https://marciopaiva.github.io/infinispan-php/[PHP extension guide], including a chapter on the Laravel, Symfony and PSR packages.
+
 == What is missing
 
 Both are pre-1.0, and the READMEs list what is not there yet.
 The Rust client has no GSSAPI authentication and no trace-context propagation to the server.
 The PHP extension leaves out server-side listener filters and converters, and has no Windows binaries.
-Request flags, a Protobuf marshaller for interoperability with the other clients, `hotrod://` URIs and AsciiDoc documentation are open issues.
+After reviewing the project, the Infinispan team suggested request flags, a Protobuf marshaller for interoperability with the other clients, `hotrod://` URIs and AsciiDoc documentation.
+All four have shipped since.
 
 == Try it
 
